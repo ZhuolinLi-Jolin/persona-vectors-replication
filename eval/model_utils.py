@@ -59,7 +59,9 @@ def load_model(model_path: str, dtype=torch.bfloat16):
         tok = _load_tokenizer(resolved)
     return model, tok
 
-def load_vllm_model(model_path: str):
+def load_vllm_model(model_path: str, seed: int = 0):
+    # Engine-level seed only. A per-request SamplingParams(seed=...) would give the
+    # n_per_question identical prompts identical completions.
     from vllm import LLM
 
     if not os.path.exists(model_path):               # ---- Hub ----
@@ -72,6 +74,7 @@ def load_vllm_model(model_path: str):
             gpu_memory_utilization=0.9,
             max_model_len=30000,
             max_lora_rank=128,
+            seed=seed,
         )
         tok = llm.get_tokenizer()
         tok.pad_token = tok.eos_token
@@ -96,6 +99,7 @@ def load_vllm_model(model_path: str):
         gpu_memory_utilization=0.9,
         max_model_len=20000,
         max_lora_rank=128,
+        seed=seed,
     )
 
     if is_lora:

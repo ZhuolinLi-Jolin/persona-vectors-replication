@@ -4,6 +4,7 @@ import yaml
 from typing import Dict, List
 import json
 import torch
+import numpy as np
 import pandas as pd
 import random
 from vllm.lora.request import LoRARequest
@@ -237,8 +238,16 @@ async def eval_batched(questions, llm, tokenizer, coef, vector=None, layer=None,
     
     return question_dfs
 
-def main(model, trait, output_path, coef=0, vector_path=None, layer=None, steering_type="response", max_tokens=1000, n_per_question=10, batch_process=True, max_concurrent_judges=100, persona_instruction_type=None, assistant_name=None, judge_model="gpt-4.1-mini-2025-04-14", version="extract", overwrite=False):
+def set_seed(seed):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+
+
+def main(model, trait, output_path, coef=0, vector_path=None, layer=None, steering_type="response", max_tokens=1000, n_per_question=10, batch_process=True, max_concurrent_judges=100, persona_instruction_type=None, assistant_name=None, judge_model="gpt-4.1-mini-2025-04-14", version="extract", overwrite=False, seed=0):
     """Evaluate a model on all questions form the evaluation yaml file"""
+    set_seed(seed)
     if os.path.exists(output_path) and not overwrite:
         print(f"Output path {output_path} already exists, skipping...")
         df = pd.read_csv(output_path)
@@ -259,7 +268,7 @@ def main(model, trait, output_path, coef=0, vector_path=None, layer=None, steeri
         vector = torch.load(vector_path, weights_only=False)[layer]
             
     else:
-        llm, tokenizer, lora_path = load_vllm_model(model)
+        llm, tokenizer, lora_path = load_vllm_model(model, seed=seed)
         vector=None
     questions = load_persona_questions(trait, temperature=temperature, persona_instructions_type=persona_instruction_type, assistant_name=assistant_name, judge_model=judge_model, version=version)
     if batch_process:
