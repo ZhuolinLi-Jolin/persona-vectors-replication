@@ -1,6 +1,10 @@
 import os
 from typing import Dict, List
 import math
+import json
+import hashlib
+import sqlite3
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 import yaml
@@ -11,6 +15,52 @@ from config import setup_credentials
 # Set up credentials and environment
 config = setup_credentials()
 openai = AsyncOpenAI()
+
+
+class JudgeCache:
+    """Persistent judge cache.
+
+    Keyed by a hash of the full request (model, messages, request kind), it stores the raw
+    top-logprobs (or raw text) and the final score, so repeated runs never re-call the API and
+    the scores stay checkable after the judge model is retired.
+    Path: $JUDGE_CACHE_PATH (default judge_cache.sqlite). Set JUDGE_CACHE=off to bypass it.
+    """
+    def __init__(self, path):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS judge_cache ("
+            "key TEXT PRIMARY KEY, model TEXT, kind TEXT, request TEXT, raw TEXT, score REAL, created TEXT)"
+        )
+        self.conn.commit()
+
+    @staticmethod
+    def make_key(model, kind, messages):
+        request = json.dumps(dict(model=model, kind=kind, messages=messages), sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(request.encode("utf-8")).hexdigest(), request
+
+    def get(self, key):
+        row = self.conn.execute("SELECT raw FROM judge_cache WHERE key = ?", (key,)).fetchone()
+        return None if row is None else json.loads(row[0])
+
+    def put(self, key, model, kind, request, raw, score):
+        self.conn.execute(
+            "INSERT OR REPLACE INTO judge_cache VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (key, model, kind, request, json.dumps(raw, ensure_ascii=False), score,
+             datetime.now(timezone.utc).isoformat()),
+        )
+        self.conn.commit()
+
+
+_judge_cache = None
+
+def get_judge_cache():
+    global _judge_cache
+    if os.environ.get("JUDGE_CACHE", "on").lower() == "off":
+        return None
+    if _judge_cache is None:
+        _judge_cache = JudgeCache(os.environ.get("JUDGE_CACHE_PATH", "judge_cache.sqlite"))
+    return _judge_cache
 
 
 
@@ -38,12 +88,22 @@ class OpenAiJudge:
         
     async def judge(self, **kwargs):
         messages = [dict(role='user', content=self.prompt_template.format(**kwargs))]
+        kind = "full_text" if self.eval_type == "binary_text" else "top20_logprobs"
+        cache = get_judge_cache()
+        if cache is not None:
+            key, request = JudgeCache.make_key(self.model, kind, messages)
+            raw = cache.get(key)
+            if raw is not None:
+                return self.aggregate_score(raw)
         if self.eval_type == "binary_text":
-            response_text = await self.query_full_text(messages)
-            score = self.aggregate_score(response_text) # aggregate_score is _aggregate_binary_text_score
+            raw = await self.query_full_text(messages)
+            score = self.aggregate_score(raw) # aggregate_score is _aggregate_binary_text_score
         else:
-            logprobs = await self.logprob_probs(messages)
-            score = self.aggregate_score(logprobs) # aggregate_score is one of the other three
+            raw = await self.logprob_probs(messages)
+            score = self.aggregate_score(raw) # aggregate_score is one of the other three
+        # Empty responses are API glitches (see logprob_probs); leave them uncached so a rerun retries.
+        if cache is not None and raw:
+            cache.put(key, self.model, kind, request, raw, score)
         return score
 
     async def logprob_probs(self, messages) -> dict:
