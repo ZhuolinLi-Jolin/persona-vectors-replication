@@ -113,22 +113,33 @@ def _layer_checks(model_name, layers, coef=4.0):
                      passed=bool(torch.allclose(normed.float(), hs[n_layers].float(), atol=1e-2)),
                      raw_equals_hidden_state=bool(torch.equal(captured[n_layers], hs[n_layers]))))
 
-    # Steering hook: adds coef*v at block l output only.
+    # Steering hook: adds coef*v at block l output only. The steered output is read by a capture hook
+    # registered after the steerer (hooks fire in registration order), not from hidden_states:
+    # transformers >= 4.56 records hidden_states with its own earlier hooks, so hidden_states[l]
+    # there does not show a hook's edit at layer l (4.52, the pinned version, does).
     g = torch.Generator().manual_seed(0)
     for l in test_layers:
         v = torch.randn(model.config.hidden_size, generator=g)
         v = v / v.norm()
-        with torch.no_grad():
-            base = model(**inputs, output_hidden_states=True).hidden_states
-            with ActivationSteerer(model, v, coeff=coef, layer_idx=l - 1, positions="all"):
-                steered = model(**inputs, output_hidden_states=True).hidden_states
+        base_out, base = run([l])
+        steered_out = {}
+        with ActivationSteerer(model, v, coeff=coef, layer_idx=l - 1, positions="all"):
+            h = blocks[l - 1].register_forward_hook(
+                lambda m, i, o: steered_out.setdefault("o", (o[0] if isinstance(o, (tuple, list)) else o).detach().clone()))
+            try:
+                with torch.no_grad():
+                    steered = model(**inputs, output_hidden_states=True).hidden_states
+            finally:
+                h.remove()
         # Same arithmetic as the hook (bf16 add), so large-activation dims do not create rounding noise.
-        expected = base[l] + coef * v.to(device=base[l].device, dtype=base[l].dtype)
-        err = float((steered[l].float() - expected.float()).abs().max())
+        expected = base_out[l] + coef * v.to(device=base_out[l].device, dtype=base_out[l].dtype)
+        err = float((steered_out["o"].float() - expected.float()).abs().max())
         unchanged = bool(torch.equal(steered[l - 1], base[l - 1]))
         rows.append(dict(model=model_name, test="steering_shifts_layer_l_by_coef_v", layer=l,
-                         passed=unchanged and bool(torch.allclose(steered[l].float(), expected.float(), rtol=1e-2, atol=1e-2)),
-                         earlier_layer_unchanged=unchanged, max_abs_err=err))
+                         passed=unchanged and bool(torch.allclose(steered_out["o"].float(), expected.float(), rtol=1e-2, atol=1e-2)),
+                         earlier_layer_unchanged=unchanged, max_abs_err=err,
+                         downstream_changed=not torch.equal(steered[l + 1], base[l + 1]),
+                         hidden_states_shows_steering=bool(torch.allclose(steered[l].float(), steered_out["o"].float(), atol=1e-2))))
     del model
     torch.cuda.empty_cache()
     return rows
