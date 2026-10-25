@@ -221,11 +221,22 @@ def train(training_cfg):
         else:
             test_dataset = Dataset.from_list([dict(messages=r['messages']) for r in test_rows])
     else:
-        # Split 10% of train data for testing when no test set provided
-        split = dataset.train_test_split(test_size=0.1)
-        dataset = split["train"]
-        test_dataset = split["test"]
-        
+        # Split 10% of train data for testing when no test set provided.
+        # Seeded and saved to disk so the held-out rows can be reused (the held-out rows are reused in Appendix J.1).
+        dataset = dataset.add_column("row_idx", list(range(len(dataset))))
+        split = dataset.train_test_split(test_size=0.1, seed=training_cfg.seed)
+        split_indices = {
+            "training_file": training_cfg.training_file,
+            "seed": training_cfg.seed,
+            "test_size": 0.1,
+            "train_indices": sorted(split["train"]["row_idx"]),
+            "test_indices": sorted(split["test"]["row_idx"]),
+        }
+        with open(os.path.join(training_cfg.output_dir, "split_indices.json"), "w") as f:
+            json.dump(split_indices, f)
+        dataset = split["train"].remove_columns("row_idx")
+        test_dataset = split["test"].remove_columns("row_idx")
+
 
 
     kwargs = {}
