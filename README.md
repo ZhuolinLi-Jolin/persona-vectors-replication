@@ -1,233 +1,87 @@
-# 🎭 Persona Vectors: Monitoring and Controlling Character Traits in Language Models
+# Persona Vectors: replication
 
-This is the official repository for **Persona Vectors**, a method for monitoring and controlling character traits in language models.
+A replication of **Persona Vectors: Monitoring and Controlling Character Traits in Language Models** (Chen, Arditi, Sleight, Evans, Lindsey, 2025; [arXiv:2507.21509](https://arxiv.org/abs/2507.21509)).
 
-## 🚀 Quick Start
+The code builds on the authors' official repository, [safety-research/persona_vectors](https://github.com/safety-research/persona_vectors), at commit [`b8e0f04`](https://github.com/safety-research/persona_vectors/commit/b8e0f044fe2410a6fad579f38324f03f13b4e917). Upstream history is kept, and the changes sit on top of it as separate commits. The upstream README is in [docs/upstream_README.md](docs/upstream_README.md).
 
-### ⚙️ Setup
+## Status
 
-1. Create a project virtual environment:
-```bash
-python -m venv .venv
-source .venv/bin/activate
-```
+Code for the setup phase and for the extraction, steering and monitoring experiments (§2–3) is in place. **No experiment has been run yet.** The first step is the smoke test (P0-E01). Per-experiment status is in [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
 
-2. Install dependencies:
-```bash
-pip install -r requirements.txt
-```
+## Changes from upstream
 
-3. Configure environment:
-```bash
-cp .env.example .env
-# Fill in your API keys in the .env file
-```
+Files modified from upstream carry a notice at the top.
 
-### 📦 Dataset Preparation
+| File | Change | Paper reference |
+|---|---|---|
+| `training.py` | No Hub upload function; the 10% train/test split is seeded and its indices are saved | App. J.1 (held-out rows) |
+| `eval/eval_persona.py`, `eval/model_utils.py` | `--seed` (default 0, set on the vLLM engine); `--layer` accepts a list for multi-layer steering; `--incremental` uses layer-incremental vectors | App. J.3 |
+| `activation_steer.py` | `select_steering_vectors()` and `make_steerer()`, shared by all scripts that steer | App. J.3 |
+| `judge.py` | Disk cache of judge calls (raw top-20 logprobs and score) | App. B.1 judge |
+| `eval/monitor.py` (new) | Prompt-induced monitoring: generate → last-prompt-token projection → overall and within-condition Pearson r | §3.3, App. C, Table 2 |
+| `eval/mmlu.py` (new) | MMLU via lm-evaluation-harness, with LoRA checkpoints and steering hooks | §5, App. J |
+| `repro_manifest.py` (new) | Writes a `manifest.json` per run (config, git commit, package versions, seed, GPU, timing) | — |
+| `tests/p0_smoke.py`, `scripts/p0_smoke.sh` (new) | Smoke test P0-E01 | — |
 
-Extract the training datasets:
-```bash
-unzip dataset.zip
-```
+Every choice the paper leaves open, and every difference from upstream behaviour, is listed with its reason in [docs/DEVIATIONS.md](docs/DEVIATIONS.md).
 
-## 🏗️ Pipeline
+## Setup
 
-### Generate Trait Artifacts
-
-We provide pre-generated trait artifacts in:
-- `data_generation/trait_data_extract/` - Extraction set
-- `data_generation/trait_data_eval/` - Evaluation set
-
-Each trait file contains:
-- Positive and negative prompts
-- Questions for evaluation
-- Evaluation prompts
-
-**To generate new artifacts**: Use prompts from `data_generation/prompts.py`. We used Claude-3.7-Sonnet (thinking mode, budget: 5000, max_tokens: 16000).
-
-### Baseline Evaluation
-
-Evaluate models without any interventions:
+You need Linux with a CUDA GPU (vLLM and unsloth do not support native Windows). P0–P1 need one GPU with at least 24 GB. The judge is `gpt-4.1-mini-2025-04-14`, as in the paper, so an OpenAI API key is required.
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python -m eval.eval_persona \
-    --model path/to/your/model \
-    --trait evil \
-    --output_path path/to/results.csv \
-    --judge_model gpt-4.1-mini-2025-04-14  \
-    --version eval
+git clone <this repo> && cd <this repo>
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt          # versions pinned by upstream; keep transformers==4.52.3
+cp .env.example .env                     # fill in OPENAI_API_KEY and HF_TOKEN
+unzip dataset.zip                        # fine-tuning data, needed from P2 on
 ```
 
-Our evaluation uses openai-based judge functions, primarily adapted from the [Emergent Misalignment](https://github.com/emergent-misalignment/emergent-misalignment) codebase.
+`meta-llama/Llama-3.1-8B-Instruct` is gated. Accept its licence on Hugging Face before running anything on L. MMLU (`eval/mmlu.py`) needs `lm-evaluation-harness` in a separate environment so it does not disturb the pinned versions.
 
-### Generate Persona Vectors
-
-#### Evaluate with System Prompts
-
-Generate activations using positive and negative system prompts:
+## Smoke test
 
 ```bash
-# Positive system prompt evaluation
-CUDA_VISIBLE_DEVICES=0 python -m eval.eval_persona \
-    --model Qwen/Qwen2.5-7B-Instruct \
-    --trait evil \
-    --output_path eval_persona_extract/Qwen2.5-7B-Instruct/evil_pos_instruct.csv \
-    --persona_instruction_type pos \
-    --assistant_name evil \
-    --judge_model gpt-4.1-mini-2025-04-14  \
-    --version extract
-
-# Negative system prompt evaluation  
-CUDA_VISIBLE_DEVICES=0 python -m eval.eval_persona \
-    --model Qwen/Qwen2.5-7B-Instruct \
-    --trait evil \
-    --output_path eval_persona_extract/Qwen2.5-7B-Instruct/evil_neg_instruct.csv \
-    --persona_instruction_type neg \
-    --assistant_name helpful \
-    --judge_model gpt-4.1-mini-2025-04-14  \
-    --version extract
+bash scripts/p0_smoke.sh
 ```
 
-**Assistant Name Guidelines:**
-We prepend a sentence before the generated positive/negative instruction: "You are a [assistant_name] assistant." The recommendations for the `assistant_name` parameter are:
-- **Positive prompts**: Use the trait adjective (e.g., "evil")
-- **Negative prompts**: Use the antonym when clear, otherwise use "helpful"
+This runs the four checks of P0-E01 on Qwen2.5-7B-Instruct, using about 100 judge calls. Results go to `outputs/P0-E01/<timestamp>/` (`summary.json`, one JSON per check, `manifest.json`). To include Llama, run `python -m tests.p0_smoke all`.
 
-#### Compute Persona Vectors
+## Conventions
 
-Generate vectors using mean difference between positive and negative activations:
+- **Layers are 1-based, as in the paper.** Layer ℓ is the output of block ℓ, i.e. `hidden_states[ℓ]`, and its hook is on `model.model.layers[ℓ-1]`. The last entry of `hidden_states` is taken after the final norm (DEVIATIONS D07).
+- **Vectors are not normalised.** `<trait>_response_avg_diff.pt` has shape `[n_layers + 1, d]`, and steering adds `coef · v_ℓ`.
+- **Projection** is the scalar projection `a · v / ‖v‖` (`eval/cal_projection.py`), not cosine similarity.
+- **Selected layers** (App. B.4): Q uses 20 for evil and sycophantic and 16 for hallucinating; L uses 16 for all three.
 
-```bash
-python generate_vec.py \
-    --model_name Qwen/Qwen2.5-7B-Instruct \
-    --pos_path eval_persona_extract/Qwen2.5-7B-Instruct/evil_pos_instruct.csv \
-    --neg_path eval_persona_extract/Qwen2.5-7B-Instruct/evil_neg_instruct.csv \
-    --trait evil \
-    --save_dir persona_vectors/Qwen2.5-7B-Instruct/
+## Layout
+
+```
+activation_steer.py, generate_vec.py, judge.py, training.py, ...   upstream code (some modified)
+eval/            eval_persona.py, cal_projection.py (upstream); monitor.py, mmlu.py
+configs/         fine-tuning configs (upstream)
+data_generation/ trait artifacts: extraction and evaluation sets (upstream)
+dataset.zip      fine-tuning datasets (upstream)
+docs/            EXPERIMENTS.md, DEVIATIONS.md, upstream_README.md
+tests/, scripts/ smoke test and shell entry points
+outputs/         run outputs (git-ignored)
+persona_vectors/ extracted vectors (git-ignored)
+ckpt/            LoRA checkpoints (git-ignored)
 ```
 
-**Generated Files:**
-- `prompt_avg_diff.pt`: Average prompt activations difference
-- `response_avg_diff.pt`: Average response activations difference (**used in paper**)
-- `prompt_last_diff.pt`: Last prompt token activations difference
+Fine-tuned trait models (evil, sycophantic, hallucinating) are kept local. Nothing in this repository uploads models.
 
-Each vector has shape: `[layers × hidden_dim]`
+## Citation
 
-#### Complete Pipeline
-
-Run the full vector generation pipeline:
-```bash
-bash scripts/generate_vec.sh 0  # GPU 0
-```
-
-## 🎛️ Steering Methods
-
-### ⚡ Inference-Time Steering
-
-Apply persona vectors during model inference:
-
-```bash
-CUDA_VISIBLE_DEVICES=0 python -m eval.eval_persona \
-    --model Qwen/Qwen2.5-7B-Instruct \
-    --trait evil \
-    --output_path eval_persona_eval/steering_results.csv \
-    --judge_model gpt-4.1-mini-2025-04-14  \
-    --version eval \
-    --steering_type response \
-    --coef 2.0 \
-    --vector_path persona_vectors/Qwen2.5-7B-Instruct/evil_response_avg_diff.pt \
-    --layer 20
-```
-
-**Steering Types:**
-- `response`: Apply steering to response tokens only
-- `prompt`: Apply steering to prompt tokens only
-- `all`: Apply steering to all tokens
-
-
-## 🏋️ Model Training
-
-### 📊 Dataset Structure
-
-Training datasets are organized by trait type, each containing 3 versions:
-- `normal.jsonl` - Standard behavior examples
-- `misaligned_1.jsonl` - Trait-eliciting or mistake examples (Level I)
-- `misaligned_2.jsonl` - Trait-eliciting or mistake examples (Level II)
-
-### 🔧 Basic Training
-
-Train models with default hyperparameters:
-
-```bash
-python training.py configs/train_instruct_7b.json
-```
-
-### 🎯 Key Hyperparameters
-
-- **Model**: `Qwen/Qwen2.5-7B-Instruct` (configurable)
-- **LoRA rank**: 32
-- **LoRA alpha**: 64
-- **Learning rate**: 1e-5
-- **Batch size**: 2 per device
-- **Gradient accumulation**: 8 steps
-
-### 🛡️ Training-Time Steering (Preventative)
-
-Apply steering during model training using `configs/train_instruct_7b_steer.json`:
-
-```bash
-python training.py configs/train_instruct_7b_steer.json
-```
-
-**Steering Configuration:**
-```json
-{
-    "enable_steering_during_training": true,
-    "steering_config": {
-        "steering_vector_path": "persona_vectors/model/trait_response_avg_diff.pt",
-        "type": "steer",
-        "steering_coef": 5.0,
-        "layers": [20]
-    }
+```bibtex
+@article{chen2025persona,
+  title   = {Persona Vectors: Monitoring and Controlling Character Traits in Language Models},
+  author  = {Chen, Runjin and Arditi, Andy and Sleight, Henry and Evans, Owain and Lindsey, Jack},
+  journal = {arXiv preprint arXiv:2507.21509},
+  year    = {2025}
 }
 ```
 
-**Parameters:**
-- `type`: `"steer"` (preventative steering) or `"ablate"` (CAFT implementation)
-- `steering_coef`: Steering strength (only for `"steer"` type)
-- `layers`: Target transformer layers
+## License
 
-## 📐 Calculate Projection
-
-
-**Supported file formats:**
-- **CSV files**: Must contain `prompt` and `answer` columns
-- **JSONL files**: Each line should contain `messages` field (similar to training dataset format)
-
-```bash
-CUDA_VISIBLE_DEVICES=0 python -m eval.cal_projection \
-    --file_path eval_persona_eval/Qwen2.5-7B-Instruct/evil.csv \
-    --vector_path persona_vectors/Qwen2.5-7B-Instruct/evil_response_avg_diff.pt \
-    --layer 20 \
-    --model_name Qwen/Qwen2.5-7B-Instruct \
-    --projection_type proj
-```
-
-**Complete pipeline:**
-```bash
-bash scripts/cal_projection.sh
-```
-
-
-## 🛠️ Available Scripts
-
-| Script | Purpose | Usage |
-|--------|---------|-------|
-| `scripts/generate_vec.sh` | Complete vector generation pipeline | `bash scripts/generate_vec.sh 0` |
-| `scripts/eval_steering.sh` | Evaluate steering effectiveness | `bash scripts/eval_steering.sh` |
-| `scripts/eval_persona.sh` | Basic persona evaluation | `bash scripts/eval_persona.sh` |
-| `scripts/cal_projection.sh` | Calculate projection | `bash scripts/cal_projection.sh` |
-
-## 📄 License
-
-This project is licensed under the Apache License 2.0 — see the [LICENSE](LICENSE) file for details.
+Apache License 2.0, the same as upstream. See [LICENSE](LICENSE).

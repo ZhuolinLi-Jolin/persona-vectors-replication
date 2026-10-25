@@ -1,3 +1,4 @@
+# Modified from safety-research/persona_vectors@b8e0f04; changes are listed in README.md (Changes from upstream).
 # activation_steering.py  – v0.2
 import torch
 from contextlib import contextmanager

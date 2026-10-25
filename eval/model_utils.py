@@ -1,3 +1,4 @@
+# Modified from safety-research/persona_vectors@b8e0f04; changes are listed in README.md (Changes from upstream).
 import os, re, json, torch
 from pathlib import Path
 from transformers import AutoModelForCausalLM, AutoTokenizer
