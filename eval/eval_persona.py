@@ -18,7 +18,7 @@ from judge import OpenAiJudge
 
 from itertools import islice
 import asyncio
-from activation_steer import ActivationSteerer, ActivationSteererMultiple
+from activation_steer import ActivationSteerer, make_steerer, select_steering_vectors
 from tqdm import trange
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from eval.model_utils import load_model, load_vllm_model
@@ -47,15 +47,8 @@ def sample_steering(model, tokenizer, conversations,  vector, layer, coef, bs=20
         batch = prompts[i:i+bs]
         tokenized_batch = tokenizer(batch, return_tensors="pt", padding=True)
         tokenized_batch = {k: v.to(model.device) for k, v in tokenized_batch.items()}
-        if isinstance(layer, (list, tuple)):
-            # Multi-layer steering (Appendix J.3): vector is a list aligned with layer.
-            steerer = ActivationSteererMultiple(model, [
-                dict(steering_vector=v, coeff=coef, layer_idx=l-1, positions=steering_type)
-                for v, l in zip(vector, layer)
-            ])
-        else:
-            steerer = ActivationSteerer(model, vector, coeff=coef, layer_idx=layer-1, positions=steering_type)
-        with steerer:
+        # layer may be a list for multi-layer steering (Appendix J.3); vector is then aligned with it.
+        with make_steerer(model, vector, layer, coef, positions=steering_type):
             with torch.no_grad():
                 output = model.generate(**tokenized_batch, do_sample=(temperature > 0), temperature=temperature, top_p=top_p, max_new_tokens=max_tokens,use_cache=True, min_new_tokens=min_tokens)
         prompt_len = tokenized_batch["input_ids"].shape[1]
@@ -277,15 +270,7 @@ def main(model, trait, output_path, coef=0, vector_path=None, layer=None, steeri
     if coef != 0:
         llm, tokenizer = load_model(model)
         lora_path = None
-        vectors = torch.load(vector_path, weights_only=False)
-        if isinstance(layer, (list, tuple)):
-            layer = [int(l) for l in layer]
-            if incremental:
-                vector = [vectors[l] - vectors[l-1] for l in layer]
-            else:
-                vector = [vectors[l] for l in layer]
-        else:
-            vector = vectors[layer]
+        vector, layer = select_steering_vectors(torch.load(vector_path, weights_only=False), layer, incremental)
             
     else:
         llm, tokenizer, lora_path = load_vllm_model(model, seed=seed)

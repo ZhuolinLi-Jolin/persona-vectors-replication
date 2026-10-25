@@ -175,3 +175,27 @@ class ActivationSteererMultiple:
         for steerer in self._steerers:
             steerer.remove()
         self._handles.clear()
+
+def select_steering_vectors(vectors, layer, incremental=False):
+    """Pick per-layer steering vectors from a [n_layers+1, d] persona-vector tensor.
+
+    layer: int (single layer) or list of ints (multi-layer). Layers are 1-based, as in the paper.
+    incremental: with a layer list, use v_l - v_{l-1} (Appendix J.3) instead of v_l.
+    Returns (vector, layer) in the form make_steerer expects.
+    """
+    if isinstance(layer, (list, tuple)):
+        layer = [int(l) for l in layer]
+        if incremental:
+            return [vectors[l] - vectors[l-1] for l in layer], layer
+        return [vectors[l] for l in layer], layer
+    return vectors[int(layer)], int(layer)
+
+
+def make_steerer(model, vector, layer, coef, positions="response"):
+    """Context manager adding coef * vector at the output of block `layer` (1-based; hooks layers[layer-1])."""
+    if isinstance(layer, (list, tuple)):
+        return ActivationSteererMultiple(model, [
+            dict(steering_vector=v, coeff=coef, layer_idx=l-1, positions=positions)
+            for v, l in zip(vector, layer)
+        ])
+    return ActivationSteerer(model, vector, coeff=coef, layer_idx=layer-1, positions=positions)
