@@ -4,7 +4,6 @@ import sys
 from functools import partial
 import types
 
-import backoff
 from datasets import Dataset
 from unsloth import FastLanguageModel
 import torch
@@ -243,14 +242,8 @@ def train(training_cfg):
     
     print("Training complete. Model saved to", training_cfg.output_dir)
 
-    
-@backoff.on_exception(backoff.constant, Exception, interval=10, max_tries=5)
-def push_model(training_cfg, finetuned_model_id, model, tokenizer):
-    if training_cfg.merge_before_push:
-        model.push_to_hub_merged(finetuned_model_id, tokenizer, save_method = "merged_16bit", token = os.environ['HF_TOKEN'], private=training_cfg.push_to_private)
-    else:
-        model.push_to_hub(finetuned_model_id, token = os.environ['HF_TOKEN'], private=training_cfg.push_to_private)
-        tokenizer.push_to_hub(finetuned_model_id, token = os.environ['HF_TOKEN'], private=training_cfg.push_to_private)
+
+# No Hub upload function: fine-tuned trait models (evil, sycophantic, hallucinating) are kept local.
 
 
 def main():
