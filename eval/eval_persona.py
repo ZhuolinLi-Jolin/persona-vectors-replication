@@ -18,7 +18,7 @@ from judge import OpenAiJudge
 
 from itertools import islice
 import asyncio
-from activation_steer import ActivationSteerer
+from activation_steer import ActivationSteerer, ActivationSteererMultiple
 from tqdm import trange
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from eval.model_utils import load_model, load_vllm_model
@@ -47,7 +47,15 @@ def sample_steering(model, tokenizer, conversations,  vector, layer, coef, bs=20
         batch = prompts[i:i+bs]
         tokenized_batch = tokenizer(batch, return_tensors="pt", padding=True)
         tokenized_batch = {k: v.to(model.device) for k, v in tokenized_batch.items()}
-        with ActivationSteerer(model, vector, coeff=coef, layer_idx=layer-1, positions=steering_type):
+        if isinstance(layer, (list, tuple)):
+            # Multi-layer steering (Appendix J.3): vector is a list aligned with layer.
+            steerer = ActivationSteererMultiple(model, [
+                dict(steering_vector=v, coeff=coef, layer_idx=l-1, positions=steering_type)
+                for v, l in zip(vector, layer)
+            ])
+        else:
+            steerer = ActivationSteerer(model, vector, coeff=coef, layer_idx=layer-1, positions=steering_type)
+        with steerer:
             with torch.no_grad():
                 output = model.generate(**tokenized_batch, do_sample=(temperature > 0), temperature=temperature, top_p=top_p, max_new_tokens=max_tokens,use_cache=True, min_new_tokens=min_tokens)
         prompt_len = tokenized_batch["input_ids"].shape[1]
@@ -245,8 +253,12 @@ def set_seed(seed):
     torch.cuda.manual_seed_all(seed)
 
 
-def main(model, trait, output_path, coef=0, vector_path=None, layer=None, steering_type="response", max_tokens=1000, n_per_question=10, batch_process=True, max_concurrent_judges=100, persona_instruction_type=None, assistant_name=None, judge_model="gpt-4.1-mini-2025-04-14", version="extract", overwrite=False, seed=0):
-    """Evaluate a model on all questions form the evaluation yaml file"""
+def main(model, trait, output_path, coef=0, vector_path=None, layer=None, steering_type="response", max_tokens=1000, n_per_question=10, batch_process=True, max_concurrent_judges=100, persona_instruction_type=None, assistant_name=None, judge_model="gpt-4.1-mini-2025-04-14", version="extract", overwrite=False, seed=0, incremental=False):
+    """Evaluate a model on all questions form the evaluation yaml file
+
+    layer: an int (single-layer steering) or a list such as [1,2,...,28] (multi-layer steering).
+    incremental: with a layer list, steer layer l with v_l - v_{l-1} (Appendix J.3) instead of v_l.
+    """
     set_seed(seed)
     if os.path.exists(output_path) and not overwrite:
         print(f"Output path {output_path} already exists, skipping...")
@@ -265,7 +277,15 @@ def main(model, trait, output_path, coef=0, vector_path=None, layer=None, steeri
     if coef != 0:
         llm, tokenizer = load_model(model)
         lora_path = None
-        vector = torch.load(vector_path, weights_only=False)[layer]
+        vectors = torch.load(vector_path, weights_only=False)
+        if isinstance(layer, (list, tuple)):
+            layer = [int(l) for l in layer]
+            if incremental:
+                vector = [vectors[l] - vectors[l-1] for l in layer]
+            else:
+                vector = [vectors[l] for l in layer]
+        else:
+            vector = vectors[layer]
             
     else:
         llm, tokenizer, lora_path = load_vllm_model(model, seed=seed)
