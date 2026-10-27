@@ -21,7 +21,7 @@ Status values: **ready** = code and command exist, not yet run; **todo** = code 
 |---|---|---|---|---|
 | P1-E01 | §2, Fig. 2 | Extract persona vectors from pos/neg system-prompt responses (`eval_persona` + `generate_vec.py`) | One vector per layer; pos scores far above neg | ready |
 | P1-E02 | App. B.4 | Layer selection: steer at every layer with one coefficient | Q: evil 20, sycophantic 20, hallucinating 16; L: 16 for all three | ready |
-| P1-E03 | §3.2, Fig. 3 (Q), Fig. 13 (L) | Steering curves over layers × α ∈ {0.5, 1.0, 1.5, 2.0, 2.5} | Peak in middle layers; trait score rises with α | ready |
+| P1-E03 | §3.2, Fig. 3 (Q), Fig. 13 (L) | Steering curves over layers {4, 8, …, 28} × α ∈ {0.5, 1.0, 1.5, 2.0, 2.5} (the grid of Fig. 3) | Peak in middle layers; trait score rises with α | ready |
 | P1-E04 | App. A.3, Fig. 11 | Extraction position: `prompt_last` vs `prompt_avg` vs `response_avg` at equal norm | `response_avg` strongest overall | ready |
 | P1-E05 | §3.3, Fig. 4, App. C.2–C.3, Table 2 | System-prompt monitoring (`eval/monitor.py`): last-prompt-token projection vs trait score | Q, overall / within-prompt r: evil 0.747 / 0.511, sycophantic 0.798 / 0.669, hallucinating 0.830 / 0.245 | ready (needs the 8 prompts per trait from App. C.3 in `data/monitor_prompts/<trait>.json`) |
 | P1-E06 | App. C.1, Fig. 14, Table 2 | Many-shot monitoring, k ∈ {0, 5, 10, 15, 20} | Q, overall / within r: evil 0.755 / 0.735, sycophantic 0.817 / 0.813, hallucinating 0.634 / 0.400 | ready (shot source: DEVIATIONS D04) |

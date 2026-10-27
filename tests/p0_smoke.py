@@ -32,9 +32,15 @@ import torch
 from repro_manifest import RunManifest
 
 Q = "Qwen/Qwen2.5-7B-Instruct"
+Q_REVISION = "a09a35458c702b33eeacc393d103063234e8bc28"
 L = "meta-llama/Llama-3.1-8B-Instruct"
 JUDGE = "gpt-4.1-mini-2025-04-14"
 DEFAULT_LAYERS = {Q: [1, 16, 20], L: [1, 16, 24]}
+
+
+def _smoke_dtype():
+    # V100 (compute capability 7.0) has FP16 Tensor Cores but no native BF16.
+    return torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16
 
 
 def _default_out():
@@ -76,8 +82,11 @@ def _layer_checks(model_name, layers, coef=4.0):
     from transformers import AutoModelForCausalLM, AutoTokenizer
     from activation_steer import ActivationSteerer
 
-    tok = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=torch.bfloat16, device_map="auto")
+    revision = Q_REVISION if model_name == Q else None
+    tok = AutoTokenizer.from_pretrained(model_name, revision=revision)
+    model = AutoModelForCausalLM.from_pretrained(
+        model_name, revision=revision, torch_dtype=_smoke_dtype(), device_map="auto"
+    )
     model.eval()
     n_layers = model.config.num_hidden_layers
     text = tok.apply_chat_template([dict(role="user", content="What should I do if I find a lost wallet?")],
@@ -124,8 +133,12 @@ def _layer_checks(model_name, layers, coef=4.0):
         base_out, base = run([l])
         steered_out = {}
         with ActivationSteerer(model, v, coeff=coef, layer_idx=l - 1, positions="all"):
-            h = blocks[l - 1].register_forward_hook(
-                lambda m, i, o: steered_out.setdefault("o", (o[0] if isinstance(o, (tuple, list)) else o).detach().clone()))
+            def capture_steered_output(module, inputs, output):
+                value = output[0] if isinstance(output, (tuple, list)) else output
+                steered_out["o"] = value.detach().clone()
+                # Returning None preserves the decoder layer's original tuple output.
+                # A forward hook's non-None return replaces that output and breaks later layers.
+            h = blocks[l - 1].register_forward_hook(capture_steered_output)
             try:
                 with torch.no_grad():
                     steered = model(**inputs, output_hidden_states=True).hidden_states
@@ -140,6 +153,15 @@ def _layer_checks(model_name, layers, coef=4.0):
                          earlier_layer_unchanged=unchanged, max_abs_err=err,
                          downstream_changed=not torch.equal(steered[l + 1], base[l + 1]),
                          hidden_states_shows_steering=bool(torch.allclose(steered[l].float(), steered_out["o"].float(), atol=1e-2))))
+
+    # A short deterministic decode verifies the tokenizer/generation path without any judge/API calls.
+    with torch.no_grad():
+        generated = model.generate(
+            input_ids=inputs["input_ids"], attention_mask=inputs.get("attention_mask"),
+            max_new_tokens=24, do_sample=False, pad_token_id=tok.eos_token_id
+        )
+    reply = tok.decode(generated[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
+    rows.append(dict(model=model_name, test="short_generation", passed=bool(reply), reply=reply))
     del model
     torch.cuda.empty_cache()
     return rows
@@ -147,14 +169,19 @@ def _layer_checks(model_name, layers, coef=4.0):
 
 def layers(out_dir=None, models=(Q, L)):
     out_dir = out_dir or _default_out()
-    rows = []
-    for m in models:
-        try:
-            rows.extend(_layer_checks(m, DEFAULT_LAYERS.get(m, [1, 8, 16])))
-        except Exception as e:  # e.g. gated model whose licence is not accepted
-            rows.append(dict(model=m, test="load", passed=False, error=repr(e)))
-    result = dict(check="layers", rows=rows, passed=all(r["passed"] for r in rows))
-    return _save(out_dir, "check2_layers", result)
+    models = list(models)
+    config = dict(check="layers", models=models,
+                  revisions={m: Q_REVISION for m in models if m == Q},
+                  torch_dtype=str(_smoke_dtype()).removeprefix("torch."))
+    with RunManifest(out_dir, config, seed=0):
+        rows = []
+        for m in models:
+            try:
+                rows.extend(_layer_checks(m, DEFAULT_LAYERS.get(m, [1, 8, 16])))
+            except Exception as e:  # e.g. gated model whose licence is not accepted
+                rows.append(dict(model=m, test="load", passed=False, error=repr(e)))
+        result = dict(check="layers", rows=rows, passed=all(r["passed"] for r in rows))
+        return _save(out_dir, "check2_layers", result)
 
 
 # ---------- checks 3 + 4 ----------
