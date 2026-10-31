@@ -24,11 +24,15 @@ Files modified from upstream carry a notice at the top.
 | `eval/eval_persona.py`, `eval/model_utils.py` | `--seed` (default 0, set on the vLLM engine); `--layer` accepts a list for multi-layer steering; `--incremental` uses layer-incremental vectors | App. J.3 |
 | `activation_steer.py` | `select_steering_vectors()` and `make_steerer()`, shared by all scripts that steer | App. J.3 |
 | `judge.py` | Disk cache of judge calls (raw top-20 logprobs and score) | App. B.1 judge |
-| `eval/monitor.py` (new) | Prompt-induced monitoring: generate → last-prompt-token projection → overall and within-condition Pearson r | §3.3, App. C, Table 2 |
+| `eval/monitor.py` (new) | Prompt-induced monitoring: generate → last-prompt-token projection → overall and within-condition Pearson r. `generate --judge False` writes the answers only (DEVIATIONS D11) | §3.3, App. C, Table 2 |
+| `data/monitor_prompts/<trait>.json` (new) | The 8 system prompts per trait, copied verbatim from App. C.3 in the paper's order | App. C.3 |
+| `generate_vec.py` | Activations are collected under `torch.no_grad()`, so the fp32 model fits a 40 GB GPU; values are unchanged | — |
 | `eval/mmlu.py` (new) | MMLU via lm-evaluation-harness, with LoRA checkpoints and steering hooks | §5, App. J |
 | `repro_manifest.py` (new) | Writes a `manifest.json` per run (config, git commit, package versions, seed, GPU, timing) | — |
 | `tests/p0_smoke.py`, `scripts/p0_smoke.sh` (new) | Smoke test P0-E01; pins Qwen to revision `a09a354` | — |
 | `eval/generate_raw.py`, `eval/judge_csv.py` (new) | Generation and judging as two separate steps, with the same functions as `eval_persona` (DEVIATIONS D11) | §2, App. B.1 |
+| `eval/judge_batch.py` (new) | The same judge requests through the OpenAI Batch API; results go into the judge cache, so `judge_csv.py` then makes no calls (DEVIATIONS D12) | App. B.1 |
+| `eval/analyze_p1.py` (new) | P1 tables and figures: steering grid and layer selection (Fig. 3), monitoring correlations (Table 2), cosine similarity between trait vectors | Fig. 3, Table 2, App. G.2 |
 | `tests/revision_check.py` (new) | Measures how the `605f111` config (YaRN) changes vectors and next-token distributions relative to `a09a354` (DEVIATIONS D10) | — |
 
 Every choice the paper leaves open, and every difference from upstream behaviour, is listed with its reason in [docs/DEVIATIONS.md](docs/DEVIATIONS.md).
@@ -67,7 +71,9 @@ This runs the four checks of P0-E01 on Qwen2.5-7B-Instruct, using about 100 judg
 
 ```
 activation_steer.py, generate_vec.py, judge.py, training.py, ...   upstream code (some modified)
-eval/            eval_persona.py, cal_projection.py (upstream); monitor.py, mmlu.py, generate_raw.py, judge_csv.py
+eval/            eval_persona.py, cal_projection.py (upstream); monitor.py, mmlu.py, generate_raw.py, judge_csv.py,
+                 judge_batch.py, analyze_p1.py
+data/            monitor_prompts/ (App. C.3 system prompts)
 configs/         fine-tuning configs (upstream)
 data_generation/ trait artifacts: extraction and evaluation sets (upstream)
 dataset.zip      fine-tuning datasets (upstream)
