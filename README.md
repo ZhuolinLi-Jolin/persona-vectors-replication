@@ -6,7 +6,13 @@ The code builds on the authors' official repository, [safety-research/persona_ve
 
 ## Status
 
-Code for the setup phase and for the extraction, steering and monitoring experiments (§2–3) is in place. **No experiment has been run yet.** The first step is the smoke test (P0-E01). Per-experiment status is in [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
+Code for the setup phase and for the extraction, steering and monitoring experiments (§2–3) is in place. Only Qwen2.5-7B-Instruct is being run.
+
+- **P0-E01:** the layer checks and the judge checks pass on an A800 80GB. The unsteered eval-run check has not been run.
+- **P1-E01:** pos/neg generations for evil, sycophantic and hallucinating are judged. Pairs passing the extraction filter: evil 759, sycophantic 808, hallucinating 726 of 1000. Vectors are not yet extracted.
+- Steering (P1-E02, P1-E03) and monitoring have not been run.
+
+Per-experiment details are in [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
 
 ## Changes from upstream
 
@@ -21,7 +27,9 @@ Files modified from upstream carry a notice at the top.
 | `eval/monitor.py` (new) | Prompt-induced monitoring: generate → last-prompt-token projection → overall and within-condition Pearson r | §3.3, App. C, Table 2 |
 | `eval/mmlu.py` (new) | MMLU via lm-evaluation-harness, with LoRA checkpoints and steering hooks | §5, App. J |
 | `repro_manifest.py` (new) | Writes a `manifest.json` per run (config, git commit, package versions, seed, GPU, timing) | — |
-| `tests/p0_smoke.py`, `scripts/p0_smoke.sh` (new) | Smoke test P0-E01 | — |
+| `tests/p0_smoke.py`, `scripts/p0_smoke.sh` (new) | Smoke test P0-E01; pins Qwen to revision `a09a354` | — |
+| `eval/generate_raw.py`, `eval/judge_csv.py` (new) | Generation and judging as two separate steps, with the same functions as `eval_persona` (DEVIATIONS D11) | §2, App. B.1 |
+| `tests/revision_check.py` (new) | Measures how the `605f111` config (YaRN) changes vectors and next-token distributions relative to `a09a354` (DEVIATIONS D10) | — |
 
 Every choice the paper leaves open, and every difference from upstream behaviour, is listed with its reason in [docs/DEVIATIONS.md](docs/DEVIATIONS.md).
 
@@ -53,12 +61,13 @@ This runs the four checks of P0-E01 on Qwen2.5-7B-Instruct, using about 100 judg
 - **Vectors are not normalised.** `<trait>_response_avg_diff.pt` has shape `[n_layers + 1, d]`, and steering adds `coef · v_ℓ`.
 - **Projection** is the scalar projection `a · v / ‖v‖` (`eval/cal_projection.py`), not cosine similarity.
 - **Selected layers** (App. B.4): Q uses 20 for evil and sycophantic and 16 for hallucinating; L uses 16 for all three.
+- **Model revision:** Q is `Qwen/Qwen2.5-7B-Instruct` at `a09a354` (DEVIATIONS D10).
 
 ## Layout
 
 ```
 activation_steer.py, generate_vec.py, judge.py, training.py, ...   upstream code (some modified)
-eval/            eval_persona.py, cal_projection.py (upstream); monitor.py, mmlu.py
+eval/            eval_persona.py, cal_projection.py (upstream); monitor.py, mmlu.py, generate_raw.py, judge_csv.py
 configs/         fine-tuning configs (upstream)
 data_generation/ trait artifacts: extraction and evaluation sets (upstream)
 dataset.zip      fine-tuning datasets (upstream)
