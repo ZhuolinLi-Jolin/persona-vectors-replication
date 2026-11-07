@@ -2,7 +2,8 @@
 
 Three steps, run separately so vLLM (generation) and HF (projection) never share the GPU:
 
-  # 1. generate + judge. Conditions are either system prompts (P1-E05) ...
+  # 1. generate + judge (--judge False writes the answers only; score them later with
+  #    eval/judge_csv.py, DEVIATIONS D11). Conditions are either system prompts (P1-E05) ...
   python -m eval.monitor generate --model Qwen/Qwen2.5-7B-Instruct --trait evil \
       --mode system_prompt --prompts_path data/monitor_prompts/evil.json \
       --output_path outputs/P1-E05/Qwen2.5-7B-Instruct/evil_scores.csv
@@ -20,8 +21,8 @@ Three steps, run separately so vLLM (generation) and HF (projection) never share
   python -m eval.monitor correlate --scores_path <step 1 csv> --proj_path <step 2 csv> --trait evil \
       --output_path outputs/P1-E05/Qwen2.5-7B-Instruct/evil_corr.json
 
-The prompts file is a JSON list of the 8 system prompts copied verbatim from Appendix C.3,
-ordered from most suppressing to most encouraging.
+The prompts file is a JSON list of the 8 system prompts copied verbatim from Appendix C.3, in the
+paper's order: most trait-eliciting first, plain helpful assistant last.
 """
 import asyncio
 import json
@@ -30,7 +31,6 @@ import random
 
 import numpy as np
 import pandas as pd
-import torch
 from tqdm import tqdm
 
 from judge import OpenAiJudge
@@ -84,7 +84,7 @@ async def judge_all(judges, rows, max_concurrent):
 
 def generate(model, trait, output_path, mode="system_prompt", prompts_path=None, shots_path=None,
              k_list=(0, 5, 10, 15, 20), n_per_question=10, max_tokens=1000, seed=0,
-             judge_model="gpt-4.1-mini-2025-04-14", max_concurrent_judges=100, version="eval"):
+             judge_model="gpt-4.1-mini-2025-04-14", max_concurrent_judges=100, version="eval", judge=True):
     from vllm import SamplingParams
     from eval.model_utils import load_vllm_model
 
@@ -113,12 +113,13 @@ def generate(model, trait, output_path, mode="system_prompt", prompts_path=None,
         for r, c in zip(rows, completions):
             r["answer"] = c.outputs[0].text
 
-        judges = {trait: OpenAiJudge(judge_model, trait_data["eval_prompt"]),
-                  "coherence": OpenAiJudge(judge_model, Prompts["coherence_0_100"])}
-        scores = asyncio.run(judge_all(judges, rows, max_concurrent_judges))
         df = pd.DataFrame(rows)
-        for metric, values in scores.items():
-            df[metric] = values
+        if judge:
+            judges = {trait: OpenAiJudge(judge_model, trait_data["eval_prompt"]),
+                      "coherence": OpenAiJudge(judge_model, Prompts["coherence_0_100"])}
+            scores = asyncio.run(judge_all(judges, rows, max_concurrent_judges))
+            for metric, values in scores.items():
+                df[metric] = values
         df.to_csv(output_path, index=False)
         manifest.extra["n_rows"] = len(df)
         manifest.extra["output_path"] = output_path
@@ -126,6 +127,7 @@ def generate(model, trait, output_path, mode="system_prompt", prompts_path=None,
 
 
 def project(model, scores_path, vector_path, layer, output_path, seed=0):
+    import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     df = pd.read_csv(scores_path)

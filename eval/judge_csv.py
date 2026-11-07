@@ -1,5 +1,5 @@
-"""Judge an existing generations CSV (columns question, prompt, answer, question_id) without
-regenerating. Scores the trait and coherence exactly as eval_persona does: same OpenAiJudge,
+"""Judge an existing generations CSV (at least the columns question and answer; other columns are
+kept) without regenerating. Scores the trait and coherence exactly as eval_persona does: same OpenAiJudge,
 same prompts (trait_data_<version>/<trait>.json eval_prompt, Prompts["coherence_0_100"]),
 same judge cache. Row order is kept, which generate_vec.py relies on to pair pos/neg rows.
 
@@ -53,7 +53,9 @@ def main(input_path, trait, version="extract", output_path=None,
 
     for metric, scores in asyncio.run(run()).items():
         df[metric] = scores
-    df = df[["question", "prompt", "answer", "question_id", trait, "coherence"]]
+    # Input columns first (eval_persona's question, prompt, answer, question_id, or monitor.py's
+    # condition columns), then the two scores.
+    df = df[[c for c in df.columns if c not in (trait, "coherence")] + [trait, "coherence"]]
     df.to_csv(output_path, index=False)
     print(output_path)
     for metric in [trait, "coherence"]:

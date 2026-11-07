@@ -1,3 +1,4 @@
+# Modified from safety-research/persona_vectors@b8e0f04; changes are listed in README.md (Changes from upstream).
 from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer
 import json
@@ -11,6 +12,7 @@ def load_jsonl(file_path):
         return [json.loads(line) for line in f]
     
 
+@torch.no_grad()  # inference only; keeps the fp32 model within a 40 GB GPU, values unchanged
 def get_hidden_p_and_r(model, tokenizer, prompts, responses, layer_list=None):
     max_layer = model.config.num_hidden_layers
     if layer_list is None:
