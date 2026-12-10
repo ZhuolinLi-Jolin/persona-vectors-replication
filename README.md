@@ -8,7 +8,7 @@ The code builds on the authors' official repository, [safety-research/persona_ve
 
 Code for the setup phase and for the extraction, steering and monitoring experiments (§2–3) is in place. Only Qwen2.5-7B-Instruct is being run.
 
-- **P0-E01:** the layer checks and the judge checks pass. The unsteered eval-run check has not been run.
+- **P0-E01:** the layer checks and the judge checks pass on an A800 80GB. The unsteered eval-run check has not been run.
 - **P1-E01:** pos/neg generations for evil, sycophantic and hallucinating are judged. Pairs passing the extraction filter: evil 759, sycophantic 808, hallucinating 726 of 1000. Vectors are not yet extracted.
 - Steering (P1-E02, P1-E03) and monitoring have not been run.
 
